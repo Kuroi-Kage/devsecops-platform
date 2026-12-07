@@ -1,0 +1,88 @@
+name: python-ci
+on:
+  workflows_call:
+    inputs:
+      working-directory:
+        type: string
+        required: true
+      source-dirs:
+        type: string
+        required: true
+      python-version:
+        type: string
+        default: "3.11"
+      coverage-threshold:
+        type: number
+        default: 70
+
+permisions:
+  contents: read
+
+concurrency:
+  group: python-ci-${{ github.workflows }}-${{ github.ref }}
+  cencel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.working-directory }}/requirements-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - run: ruff check .
+      - name: Pytest + couverture
+        env:
+          SRC: ${{ inputs.source-dirs }}
+          MIN: ${{ inputs.coverage-threshold }}
+        run: |
+          COV=""; for d in $SRC; do COV="$COV --cov=$d"; done
+          pytest -q $COV --cov-report=xml --cov-fail-under="$MIN"
+
+  sast-bandit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.working-directory }}/requirement-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - env:
+          SRC: ${{ inputs.source-dirs }}
+        run: bandit -r $SRC -ll
+
+  sca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ input.working-directory }}
+    steps:
+      - uses: actions/checkout@v4 
+        with:
+          persist-credentials: false  
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.working-directory }}/requirements-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - run: pip-audit -r requirements.txt --no-deps --disable-pip --require-hashes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
