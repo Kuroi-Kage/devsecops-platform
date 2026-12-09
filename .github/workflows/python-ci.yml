@@ -39,7 +39,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
           cache: pip
           cache-dependency-path: ${{ inputs.working-directory }}/requirements-dev.txt
-      - run: pip install --require-hashes -r requirement-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
       - run: ruff check .
       - name: Pytest + couverture
         env:
@@ -63,7 +63,7 @@ jobs:
         with:
           python-version: ${{ inputs.python-version }}
           cache: pip
-          cache-dependency-path: ${{ inputs.working-directory }}/requirement-dev.txt
+          cache-dependency-path: ${{ inputs.working-directory }}/requirements-dev.txt
       - run: pip install --require-hashes -r requirements-dev.txt
       - env:
           SRC: ${{ inputs.source-dirs }}
