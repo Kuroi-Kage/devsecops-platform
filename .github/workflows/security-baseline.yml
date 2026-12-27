@@ -1,0 +1,80 @@
+name: security-baseline
+on:
+  workflow_call:
+    inputs:
+      semgrep-configs:
+        type: string
+        default: "--config p/owasp-top-ten"
+      semgrep-paths:
+        type: string
+        default: "."
+      upload-sarif:
+        type: boolean
+        default: true
+
+  permissions:
+    contents: read
+
+  jobs:
+    secrets:
+      runs-on: ubuntu-latest
+      timeout-minites: 10
+      steps:
+        - uses: actions/checkout@v4
+          with:
+            fetch-depth: 0
+            persist-credentials: false
+        - name: Gitleaks (historique)
+          run: |
+            docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+              detect --source /repo --redact --exit-code 1
+
+    config-scan:
+      runs-on: ubuntu-latest
+      timeout-minutes: 10
+      permissions:
+        contents: read
+        security-events: write
+      steps:
+        - uses: actions/checkout@v4
+          with:
+            persist-credentials: false
+        - name: Trivy config
+          uses: aquasecurity/trivy-action@0.28.0
+          with:
+            scan-type: config
+            severity: HIGH, CRITICAL
+            exit-code: "1"
+            format: sarif
+            output: trivy-config.sarif
+        - uses: github/codeql-action/upload-sarif@v3
+          if: always() && inputs.upload-sarif
+          with:
+            sarif_file: trivy-config.serif
+            category: trivy-config
+  
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minites: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: semgrep
+        env:
+          CONFIGS: ${{ inputs.semgrep-configs }}
+          PATHS: ${{ inputs.semgrep-paths }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.97.0 \
+            semgrep scan $CONFIGS --error --metrics=off \
+            --exclude node modules --exclude tests --exclude '*.spec.ts' \
+            --sarif --output semgrep.sarif $PATHS
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always() && inputs.upload-sarif
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+      
