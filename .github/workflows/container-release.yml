@@ -1,0 +1,96 @@
+name: container-release
+on:
+ workflow_call:
+  inputs:
+    image-name:
+      type: string
+      required: true
+    context:
+      type: string
+      default: "."
+    dockerfile:
+      type: string
+      default: "Dockerfile"
+    upload-sarif:
+      type: boolean
+      default: true
+  outputs:
+    digest:
+      value: ${{ jobs.release.outputs.digest }}
+
+permissions:
+ contents: read
+
+jobs: 
+ release:
+   runs-on: ubuntu-latest
+   timeout-minutes: 30
+   permissions:
+     contents: read
+     packages: write
+     id-token: write
+     attestations: write
+     security-events: write
+   outputs:
+     digest: ${{ steps.push.outputs.digest }}
+   steps:
+     - name: Le nom d'image doit être en minuscules
+       env:
+         NAME: ${{ inputs.image-name }}
+       run: |
+          case "$NAME" in *[A-Z]*) echo "Nom d'image en minuscules requis : $NAME"; exit 1;; esac
+     - uses: actions/checkout@v4
+       with:
+         persist-credentials: false
+     - uses: docker/setup-buildx-action@v3
+     - uses: docker/login-action@v3
+       with:
+         registry: ghor.io
+         username: ${{ github.actor }}
+         password: s{{ secrets.GITHUB_TOKEN }}
+     - name: Build local
+       uses: docker/build-push-action@v6
+       with:
+         context: ${{ inputs.context }}
+         file: ${{ inputs.context }}/${{ inputs.dockerfile }}
+         load: true
+         tags: scan-target:${{ github.sha }}
+         cache-to: type=gha, mode=max
+     - name: Trivy image
+       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 #V0.36.0
+       with:
+         image-ref: scan-target:${{ github.sha }}
+         severity: HIGH, CRITICAL
+         limit-severities-for-sarif: true
+         ignore-unfixed: true
+         exit-code: "1"
+         format: sarif
+         output: trivy-image.sarif
+     - uses: github/codeql-action/upload-sarif@v3
+       if: always() && inputs.upload-sarif
+       with:
+         sarif_file: trivy-image.sarif
+         category: trivy-image
+     - name: Push
+       id: push
+       uses: docker/build-push-action@v6
+       with:
+         context: ${{ inputs.context }}
+         file: ${{ inputs.context }}/${{ inputs.dockerfile }}
+         push: true
+         tags: ${{ inputs.image-name }}:${{ github.sha }}
+         provenance: mode=max
+         cache-from: type=gha
+     - name: SBOM (CycloneDX)
+       uses: anchore/sbom-action@v0.17.9
+       with:
+         image: ${{ inputs.image-name }}@${{ steps.push.outputs.digest }}
+         format: cyclonedx-json
+         output-file: sbom.cdx.json
+     - uses: sigstore/cosign-installer@v3.7.0
+     - name: Signer l'image et attacher le SBOM
+       env: 
+         REF: ${{ inputs.image-name }}@${{ steps.push.outputs.digest }}
+       run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$REF"
